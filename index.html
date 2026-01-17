@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Ludo Pro Final Fix</title>
+    <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-database-compat.js"></script>
+    <style>
+        :root { --red: #c62828; --green: #2e7d32; --blue: #1565c0; --yellow: #f9a825; --bg: #0f172a; }
+        * { box-sizing: border-box; touch-action: none; -webkit-user-select: none; }
+        body { background: var(--bg); display: flex; flex-direction: column; align-items: center; font-family: sans-serif; margin: 0; padding: 5px; color: white; height: 100vh; overflow: hidden; }
+
+        /* Setup Screen */
+        .setup-screen { background: #1e293b; padding: 25px; border-radius: 20px; border: 1px solid #334155; width: 90%; max-width: 350px; text-align: center; position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); z-index: 1000; }
+        input, select, button { width: 100%; padding: 12px; margin: 8px 0; border-radius: 10px; border: 1px solid #334155; background: #0f172a; color: white; font-size: 16px; }
+        button { background: #10b981; border: none; font-weight: bold; cursor: pointer; }
+
+        /* Game Layout */
+        .game-container { display: none; flex-direction: column; align-items: center; width: 100%; max-width: 500px; gap: 5px; }
+        .side-panels { display: flex; justify-content: space-between; width: 100%; }
+        .p-ui { background: #1e293b; padding: 10px; border-radius: 12px; border: 2px solid #334155; width: 48%; text-align: center; opacity: 0.4; }
+        .active { border-color: #fff; box-shadow: 0 0 15px white; opacity: 1; }
+        
+        .dice { font-size: 50px; color: #fff; cursor: pointer; height: 60px; line-height: 60px; }
+
+        .board-box { border: 5px solid #334155; background: #fff; border-radius: 8px; width: 95vw; height: 95vw; max-width: 450px; max-height: 450px; position: relative; }
+        canvas { display: block; width: 100%; height: 100%; }
+
+        .chat-area { width: 100%; background: #1e293b; border-radius: 15px; display: flex; flex-direction: column; height: 140px; margin-top: 5px; }
+        .chat-msgs { flex: 1; overflow-y: auto; padding: 8px; background: #0f172a; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+        .msg { padding: 4px 10px; border-radius: 8px; max-width: 80%; }
+        .msg-me { align-self: flex-end; background: #059669; }
+        .msg-them { align-self: flex-start; background: #334155; }
+        .input-box { display: flex; padding: 5px; }
+        #chatInput { flex: 1; background: #0f172a; border: 1px solid #334155; border-radius: 20px; color: white; padding: 5px 15px; }
+    </style>
+</head>
+<body>
+
+<div class="setup-screen" id="ui-overlay">
+    <h2>LUDO PRO FINAL</h2>
+    <input type="text" id="playerName" placeholder="Apna Naam">
+    <input type="text" id="roomId" placeholder="Room ID">
+    <select id="pickColor">
+        <option value="Red">🔴 RED</option>
+        <option value="Green">🟢 GREEN</option>
+        <option value="Yellow">🟡 YELLOW</option>
+        <option value="Blue">🔵 BLUE</option>
+    </select>
+    <button onclick="enterGame()">KHELEIN</button>
+</div>
+
+<div class="game-container" id="game-main">
+    <div class="side-panels">
+        <div id="ui-Red" class="p-ui" onclick="handleRoll('Red')"><div id="dice-Red" class="dice">⚀</div><small id="name-Red">RED</small></div>
+        <div id="ui-Green" class="p-ui" onclick="handleRoll('Green')"><div id="dice-Green" class="dice">⚀</div><small id="name-Green">GREEN</small></div>
+    </div>
+
+    <div class="board-box" id="board-container">
+        <canvas id="ludoCanvas" width="600" height="600"></canvas>
+    </div>
+
+    <div class="side-panels">
+        <div id="ui-Blue" class="p-ui" onclick="handleRoll('Blue')"><div id="dice-Blue" class="dice">⚀</div><small id="name-Blue">BLUE</small></div>
+        <div id="ui-Yellow" class="p-ui" onclick="handleRoll('Yellow')"><div id="dice-Yellow" class="dice">⚀</div><small id="name-Yellow">YELLOW</small></div>
+    </div>
+
+    <div class="chat-area">
+        <div class="chat-msgs" id="chat-msgs"></div>
+        <div class="input-box">
+            <input type="text" id="chatInput" placeholder="Chat..." onkeypress="if(event.key==='Enter') sendChat()">
+            <button onclick="sendChat()" style="width:40px; background:#3b82f6; border:none; color:white; border-radius:50%;">➤</button>
+        </div>
+        <button id="adminStartBtn" onclick="startGame()" style="display:none; margin:5px;">🚀 START</button>
+    </div>
+</div>
+
+<script>
+// Firebase Initialization
+const firebaseConfig = { databaseURL: "https://ludo-deep-matte-default-rtdb.firebaseio.com" };
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+let currentRoom = '', myName = '', myColor = '', gameStarted = false;
+const canvas = document.getElementById('ludoCanvas'); const ctx = canvas.getContext('2d');
+const S = 40; 
+const COLORS = { Red: '#c62828', Green: '#2e7d32', Blue: '#1565c0', Yellow: '#f9a825' };
+const icons = ['⚀','⚁','⚂','⚃','⚄','⚅'];
+
+// Game Map
+const mainPath = [[1,6],[2,6],[3,6],[4,6],[5,6],[6,5],[6,4],[6,3],[6,2],[6,1],[6,0],[7,0],[8,0],[8,1],[8,2],[8,3],[8,4],[8,5],[9,6],[10,6],[11,6],[12,6],[13,6],[14,6],[14,7],[14,8],[13,8],[12,8],[11,8],[10,8],[9,8],[8,9],[8,10],[8,11],[8,12],[8,13],[8,14],[7,14],[6,14],[6,13],[6,12],[6,11],[6,10],[6,9],[5,8],[4,8],[3,8],[2,8],[1,8],[0,8],[0,7],[0,6]];
+const homePaths = { Red: [[1,7],[2,7],[3,7],[4,7],[5,7]], Green: [[7,1],[7,2],[7,3],[7,4],[7,5]], Yellow: [[13,7],[12,7],[11,7],[10,7],[9,7]], Blue: [[7,13],[7,12],[7,11],[7,10],[7,9]] };
+
+let tokens = {
+    Red: { s: 0, c: COLORS.Red, p: [{pos:-1,hx:1.5,hy:1.5},{pos:-1,hx:4.5,hy:1.5},{pos:-1,hx:1.5,hy:4.5},{pos:-1,hx:4.5,hy:4.5}] },
+    Green: { s: 13, c: COLORS.Green, p: [{pos:-1,hx:10.5,hy:1.5},{pos:-1,hx:13.5,hy:1.5},{pos:-1,hx:10.5,hy:4.5},{pos:-1,hx:13.5,hy:4.5}] },
+    Yellow: { s: 26, c: COLORS.Yellow, p: [{pos:-1,hx:10.5,hy:10.5},{pos:-1,hx:13.5,hy:10.5},{pos:-1,hx:10.5,hy:13.5},{pos:-1,hx:13.5,hy:13.5}] },
+    Blue: { s: 39, c: COLORS.Blue, p: [{pos:-1,hx:1.5,hy:10.5},{pos:-1,hx:4.5,hy:10.5},{pos:-1,hx:1.5,hy:13.5},{pos:-1,hx:4.5,hy:13.5}] }
+};
+
+let dVal = 1, turn = 'Red', rolled = false;
+
+function drawBoard() {
+    ctx.fillStyle = "#fff"; ctx.fillRect(0,0,600,600);
+    const box = (x,y,c) => { 
+        ctx.fillStyle=c; ctx.fillRect(x*S,y*S,6*S,6*S);
+        ctx.fillStyle="rgba(255,255,255,0.4)"; 
+        [[1.5,1.5],[4.5,1.5],[1.5,4.5],[4.5,4.5]].forEach(p => { ctx.beginPath(); ctx.arc((x+p[0])*S,(y+p[1])*S,25,0,Math.PI*2); ctx.fill(); });
+    };
+    box(0,0,COLORS.Red); box(9,0,COLORS.Green); box(0,9,COLORS.Blue); box(9,9,COLORS.Yellow);
+    ctx.fillStyle = COLORS.Red; ctx.fillRect(S, 7*S, 5*S, S); 
+    ctx.fillStyle = COLORS.Green; ctx.fillRect(7*S, S, S, 5*S);
+    ctx.fillStyle = COLORS.Yellow; ctx.fillRect(9*S, 7*S, 5*S, S);
+    ctx.fillStyle = COLORS.Blue; ctx.fillRect(7*S, 9*S, S, 5*S);
+    const tri = (x1,y1,x2,y2,c) => { ctx.fillStyle=c; ctx.beginPath(); ctx.moveTo(300,300); ctx.lineTo(x1*S,y1*S); ctx.lineTo(x2*S,y2*S); ctx.fill(); };
+    tri(6,6,6,9,COLORS.Red); tri(6,6,9,6,COLORS.Green); tri(9,6,9,9,COLORS.Yellow); tri(6,9,9,9,COLORS.Blue);
+    ctx.strokeStyle = "#ddd"; for(let i=0; i<15; i++) for(let j=0; j<15; j++) if(!((i<6&&j<6)||(i>8&&j<6)||(i<6&&j>8)||(i>8&&j>8))) ctx.strokeRect(i*S,j*S,S,S);
+}
+
+function enterGame() {
+    myName = document.getElementById('playerName').value.trim();
+    currentRoom = document.getElementById('roomId').value.trim();
+    myColor = document.getElementById('pickColor').value;
+    if(!myName || !currentRoom) return;
+    db.ref('rooms/'+currentRoom+'/players/'+myColor).set(myName);
+    document.getElementById('ui-overlay').style.display = 'none';
+    document.getElementById('game-main').style.display = 'flex';
+    if(myColor === 'Red') document.getElementById('adminStartBtn').style.display = 'block';
+    syncListeners();
+}
+
+function syncListeners() {
+    db.ref('rooms/'+currentRoom+'/players').on('value', snap => {
+        const ps = snap.val() || {};
+        for(let c in ps) { document.getElementById('name-'+c).innerText = ps[c]; document.getElementById('ui-'+c).style.opacity = "1"; }
+    });
+    db.ref('rooms/'+currentRoom+'/gameStarted').on('value', s => { if(s.val()) gameStarted = true; document.getElementById('adminStartBtn').style.display = 'none'; });
+    db.ref('rooms/'+currentRoom+'/game').on('value', s => { const d = s.val(); if(d){ tokens=d.tokens; turn=d.turn; dVal=d.dVal; rolled=d.rolled; updateUI(); } });
+    db.ref('rooms/'+currentRoom+'/messages').limitToLast(10).on('value', s => {
+        const b = document.getElementById('chat-msgs'); b.innerHTML = '';
+        s.forEach(m => { const v = m.val(); b.innerHTML += `<div class="msg ${v.user===myName?'msg-me':'msg-them'}"><b>${v.user}:</b> ${v.text}</div>`; });
+        b.scrollTop = b.scrollHeight;
+    });
+}
+
+function startGame() { db.ref('rooms/'+currentRoom+'/gameStarted').set(true); db.ref('rooms/'+currentRoom+'/game').set({tokens, turn: 'Red', dVal: 1, rolled: false}); }
+
+function sendChat() {
+    const i = document.getElementById('chatInput');
+    if(i.value.trim()) { db.ref('rooms/'+currentRoom+'/messages').push({ user: myName, text: i.value.trim() }); i.value = ''; }
+}
+
+function handleRoll(c) {
+    if(!gameStarted || c !== myColor || c !== turn || rolled) return;
+    dVal = Math.floor(Math.random()*6)+1; rolled = true;
+    const canMove = tokens[turn].p.some(tk => (tk.pos===-1 && dVal===6) || (tk.pos>=0 && tk.pos+dVal<=56));
+    db.ref('rooms/'+currentRoom+'/game').update({ dVal, rolled });
+    if(!canMove) setTimeout(() => { rolled=false; turn=['Red','Green','Yellow','Blue'][(['Red','Green','Yellow','Blue'].indexOf(turn)+1)%4]; sync(); }, 1000);
+}
+
+function updateUI() {
+    document.querySelectorAll('.p-ui').forEach(u => u.classList.remove('active'));
+    document.getElementById('ui-'+turn).classList.add('active');
+    document.getElementById('dice-'+turn).innerText = icons[dVal-1];
+    draw();
+}
+
+function getTokenCoords(color, tk) {
+    let x, y;
+    if(tk.pos === -1) { x = tk.hx * S; y = tk.hy * S; }
+    else if(tk.pos < 51) { let i = (tokens[color].s + tk.pos) % 52; x = mainPath[i][0]*S + 20; y = mainPath[i][1]*S + 20; }
+    else if(tk.pos < 56) { let i = tk.pos - 51; x = homePaths[color][i][0]*S + 20; y = homePaths[color][i][1]*S + 20; }
+    else { x = 300; y = 300; }
+    return {x, y};
+}
+
+function draw() {
+    ctx.clearRect(0,0,600,600); drawBoard();
+    for(let c in tokens) {
+        tokens[c].p.forEach(tk => {
+            const {x, y} = getTokenCoords(c, tk);
+            ctx.save();
+            ctx.shadowBlur = 5; ctx.shadowColor = "rgba(0,0,0,0.5)";
+            let grad = ctx.createRadialGradient(x-5, y-5, 2, x, y, 15);
+            grad.addColorStop(0, "#fff"); grad.addColorStop(0.4, tokens[c].c); grad.addColorStop(1, "#000");
+            ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(x,y,16,0,Math.PI*2); ctx.fill();
+            ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+            ctx.restore();
+        });
+    }
+}
+
+// Coordinate Fix for All Devices
+canvas.addEventListener('pointerdown', e => {
+    if(!gameStarted || !rolled || turn !== myColor) return;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const mx = (e.clientX - rect.left) * scaleX;
+    const my = (e.clientY - rect.top) * scaleY;
+
+    tokens[turn].p.forEach((tk, idx) => {
+        const {x, y} = getTokenCoords(turn, tk);
+        if(Math.hypot(mx-x, my-y) < 30) {
+            if(tk.pos === -1 && dVal === 6) { tk.pos = 0; moveFinished(); }
+            else if(tk.pos >= 0 && tk.pos + dVal <= 56) { tk.pos += dVal; checkCapture(tk.pos); moveFinished(); }
+        }
+    });
+});
+
+function checkCapture(newPos) {
+    if(newPos >= 51) return; // Home path safe
+    let globalIdx = (tokens[turn].s + newPos) % 52;
+    for(let c in tokens) {
+        if(c === turn) continue;
+        tokens[c].p.forEach(tk => {
+            if(tk.pos >= 0 && tk.pos < 51) {
+                let otherIdx = (tokens[c].s + tk.pos) % 52;
+                if(globalIdx === otherIdx) tk.pos = -1; // Captured!
+            }
+        });
+    }
+}
+
+function moveFinished() {
+    if(dVal !== 6) turn = ['Red','Green','Yellow','Blue'][(['Red','Green','Yellow','Blue'].indexOf(turn)+1)%4];
+    rolled = false; sync();
+}
+
+function sync() { db.ref('rooms/'+currentRoom+'/game').set({tokens, turn, dVal, rolled}); }
+
+drawBoard();
+</script>
+</body>
+</html>
